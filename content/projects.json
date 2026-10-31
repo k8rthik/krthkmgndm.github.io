@@ -1,5 +1,14 @@
 [
   {
+    "name": "drafter",
+    "added": "2026-10-31",
+    "description": "Transformer pick model, drawn over MTG Arena as a macOS overlay, that takes the same card as strong 17Lands drafters on 67.8% of held-out picks.",
+    "links": [
+      { "label": "code", "href": "https://github.com/k8rthik/drafter" }
+    ],
+    "active": true
+  },
+  {
     "name": "pack-ev",
     "added": "2026-10-09",
     "description": "Simulates every possible pack for 94 Magic booster products since 2021 using Python and Parquet.",
