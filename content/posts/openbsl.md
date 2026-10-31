@@ -2,7 +2,6 @@
 title: "openbsl: reading physiology lab data without the lab's software"
 date: "2026-09-29"
 description: "Open-source reconstruction of the Biopac Student Lab software."
-slug: "openbsl"
 active: 1
 ---
 

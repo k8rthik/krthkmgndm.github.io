@@ -2,7 +2,6 @@
 title: "Devlog: dr.active"
 date: "2024-12-08"
 description: "Developing and deploying dr.active."
-slug: "making-dr-active"
 active: 0
 ---
 

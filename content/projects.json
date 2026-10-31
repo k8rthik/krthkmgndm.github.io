@@ -21,6 +21,7 @@
   },
   {
     "name": "bgelo",
+    "added": "2026-08-03",
     "description": "Glicko-1 rating engine for multiplayer board games, auto-tuned by a forecast backtester.",
     "links": [
       { "label": "stats", "href": "/bgelo" },

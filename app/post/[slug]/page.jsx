@@ -8,6 +8,13 @@ export function generateStaticParams() {
   return getPostSlugs().map((slug) => ({ slug }));
 }
 
+export async function generateMetadata({ params }) {
+  const { slug } = await params;
+  const post = getPostBySlug(slug);
+  if (!post) return {};
+  return { title: post.title, description: post.description };
+}
+
 export default async function Post({ params }) {
   const { slug } = await params;
   const post = getPostBySlug(slug);

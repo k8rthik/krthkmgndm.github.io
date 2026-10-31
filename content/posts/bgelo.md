@@ -2,7 +2,6 @@
 title: "bgelo: an elo engine for board game night"
 date: "2026-08-03"
 description: "Building a rating system for board games."
-slug: "bgelo"
 active: 1
 ---
 

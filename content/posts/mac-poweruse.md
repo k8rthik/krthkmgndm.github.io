@@ -2,7 +2,6 @@
 title: "A Poweruser's Guide to Mac"
 date: "2024-12-24"
 description: "Tips and tricks for getting more out of macOS."
-slug: "macos-poweruser-guide"
 active: 0
 ---
 

@@ -13,7 +13,6 @@
   },
   "dependencies": {
     "@vercel/analytics": "^1.4.1",
-    "dompurify": "^3.3.0",
     "gray-matter": "^4.0.3",
     "isomorphic-dompurify": "^2.16.0",
     "marked": "^17.0.1",

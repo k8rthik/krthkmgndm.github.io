@@ -2,7 +2,6 @@
 title: "cod-sync: keeping Cockatrice decks in sync without losing your printings"
 date: "2026-07-10"
 description: "Keeping Cockatrice decks in sync with Moxfield, Archidekt and ManaBox."
-slug: "cod-sync"
 active: 0
 ---
 

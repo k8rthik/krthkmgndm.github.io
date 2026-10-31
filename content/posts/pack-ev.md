@@ -2,7 +2,6 @@
 title: "just buy singles?"
 date: "2026-10-09"
 description: "Five years of TCGplayer history to explain why opening sealed is a bad idea."
-slug: "pack-ev"
 active: 1
 ---
 

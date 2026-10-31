@@ -2,7 +2,6 @@
 title: "Daily Devlog"
 date: "2025-03-30"
 description: "Daily notes on what I'm building."
-slug: "devlog"
 active: 0
 ---
 
