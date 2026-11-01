@@ -38,6 +38,13 @@ const SPECS = {
   core: { label: `Base Core · ${CORE_KWH} kWh`, kwh: CORE_KWH, kw: DEFAULTS.kwPerHome },
 };
 
+function settleNote({ converged, iters, passes, zonalGap }) {
+  const zonal = passes > 1 ? ` over ${passes} passes to match the Load Zone price` : "";
+  return converged
+    ? `day solved to optimality in ${iters} interior-point iterations${zonal}`
+    : `not settled after ${passes} passes; the fleet's Load Zone price still moves ${usd(zonalGap, 2)}/MWh`;
+}
+
 export default function ErcotModel() {
   const [day, setDay] = useState(DEFAULTS.day);
   const [slider, setSlider] = useState(sliderFromHomes(BASE_TODAY_HOMES, MAX_HOMES));
@@ -80,12 +87,10 @@ export default function ErcotModel() {
       const b = simulate({ ...opts, homes: 0 });
       setBase(b);
       const rows = [];
-      let warm = b.warmStart;
       let i = 0;
       const step = () => {
         if (job !== jobRef.current) return;
-        const r = simulate({ ...opts, homes: LADDER[i], warmStart: warm });
-        warm = r.warmStart;
+        const r = LADDER[i] === 0 ? b : simulate({ ...opts, homes: LADDER[i] });
         rows.push({ homes: LADDER[i], marginal: Array.from(siteValues(r)) });
         i += 1;
         if (i < LADDER.length) setTimeout(step, 0);
@@ -102,7 +107,7 @@ export default function ErcotModel() {
     setBusy(true);
     const t = setTimeout(() => {
       if (job !== jobRef.current) return;
-      setRun(homes === 0 ? base : simulate({ ...opts, homes, warmStart: base.warmStart }));
+      setRun(homes === 0 ? base : simulate({ ...opts, homes }));
       setBusy(false);
     }, RESOLVE_DEBOUNCE_MS);
     return () => clearTimeout(t);
@@ -221,11 +226,7 @@ export default function ErcotModel() {
         <li>wind and solar curtailed &middot; {Math.max(0, st.curtailGWh).toFixed(0)} GWh</li>
         <li>load shed &middot; {st.shedGWh.toFixed(1)} GWh</li>
         <li>the fleet earns &middot; {usd(st.fleetRevPerKWday, 3)} per kW per day</li>
-        <li className="elo-dim">
-          {run.meta.converged
-            ? `fixed point settled in ${run.meta.iters} iterations`
-            : `fixed point not settled after ${run.meta.iters}; last price move ${usd(run.meta.priceMove, 2)}/MWh`}
-        </li>
+        <li className="elo-dim">{settleNote(run.meta)}</li>
       </ul>
 
       <h2>which constraint made that price</h2>

@@ -139,16 +139,22 @@ describe("defaults", () => {
 });
 
 describe("siting follows the settlement signal", () => {
-  // The mild spring day congests West Texas exports overnight: the Panhandle
-  // sits at -$8 while Far West/Permian swings between -$8 and +$14, so the two
-  // LZ_WEST buses have different nodal price series.
+  // The mild spring day congests West Texas exports overnight. The Panhandle
+  // sits at -$8 for the fourteen night hours and $0 by day; Far West/Permian
+  // sits at $0 by day and at $8.65 at night, which is exactly a battery's
+  // round trip, (0 + 4)/0.86 + 4: its 4.6 GW of grid batteries have spent the
+  // spread down to their cost. So the two LZ_WEST buses have different nodal
+  // price series.
   //
   // marginalZonal values the next MW at its Load Zone price. Both buses read
   // the *same* LZ_WEST series (the load-weighted average of their two LMPs),
   // with the same battery and costs, so the arbitrage optimum is the same
-  // number — exactly equal, not merely close. marginal values it at the bus's
-  // own LMP: the Panhandle's is flat at -$8 for hours on end, a level with no
-  // time spread, so it is worth far less than Permian's swinging price.
+  // number, exactly equal, not merely close. marginal values it at the bus's
+  // own LMP. Permian's spread pays nothing. The Panhandle's pays a little:
+  // a Gen 1 home battery holds 25/11.4 x 0.8 = 1.754386 h of usable energy E
+  // per MW, bought at -$8 and sold at $0 with $4/MWh each way:
+  //   (0 - 4) E 0.927362 - (-8 + 4) E / 0.927362 = 0.603864 E = $1.059410/MW-day
+  // which the dynamic program's grid of charge levels reproduces exactly.
   const zonal = simulate({ day: "spring", homes: 0, signal: "zonal" });
   const nodal = simulate({ day: "spring", homes: 0, signal: "nodal" });
   const P = BUS_INDEX.PANH;
@@ -160,8 +166,8 @@ describe("siting follows the settlement signal", () => {
 
   test("two buses in one zone share a zonal value but not a nodal one", () => {
     assert.equal(zonal.marginalZonal[P], zonal.marginalZonal[W]);
-    assert.ok(Math.abs(zonal.marginal[P] - zonal.marginal[W]) > 0.01,
-      `${zonal.marginal[P]} vs ${zonal.marginal[W]}`);
+    close(zonal.marginal[P], 1.059410 / 1000, 1e-8, "Panhandle, $/kW-day");
+    close(zonal.marginal[W], 0, 1e-8, "Permian, $/kW-day");
   });
 
   test("the table reads the value for the settlement it is showing", () => {
@@ -180,14 +186,13 @@ describe("the day clears as a market", () => {
   // each with Gen 1's 11.4 kW / 25 kWh, 20% held back.
   const HOMES = 20000;
   const REGRET_TOL = 0.005; // $/kW-day, the precision the page quotes fleet revenue to
-  const todo = "the MSA fixed point stops at its iteration cap; winter's fleet earns $5.66/kW-day where a best response at the same prices earns $8.07";
   for (const day of DAY_IDS) {
     for (const signal of ["zonal", "nodal"]) {
       const run = simulate({ day, homes: HOMES, signal });
-      test(`${day}, ${signal}: the solve settles`, { todo }, () => {
+      test(`${day}, ${signal}: the solve settles`, () => {
         assert.ok(run.meta.converged, JSON.stringify(run.meta));
       });
-      test(`${day}, ${signal}: the fleet could not earn more at the prices it is paid`, { todo }, () => {
+      test(`${day}, ${signal}: the fleet could not earn more at the prices it is paid`, () => {
         const w = fleetWeights(DEFAULTS.repOnly);
         let best = 0, power = 0;
         BUSES.forEach((bus, b) => {

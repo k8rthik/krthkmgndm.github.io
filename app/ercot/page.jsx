@@ -60,7 +60,7 @@ export default function Ercot() {
 
       <h2>how it works</h2>
       <p>
-        Each hour is a linear program: meet load at least cost, subject to every unit&rsquo;s
+        Each hour&rsquo;s dispatch meets load at least cost, subject to every unit&rsquo;s
         capability, a DC representation of the network, and an aggregate reserve requirement bought
         against a price-responsive demand curve. Shift factors come from the network&rsquo;s
         susceptance matrix with a load-weighted distributed reference, the way ERCOT uses a
@@ -70,11 +70,17 @@ export default function Ercot() {
         limits on any one of them.
       </p>
       <p>
-        Storage is a price taker. Each fleet solves its own best arbitrage against the price series
-        it is actually settled at, by dynamic programming over state of charge with a cyclic daily
-        constraint, 86% round trip and $4/MWh of throughput for degradation. Its schedule and the
-        price are then iterated to a fixed point by the method of successive averages &mdash; a
-        fleet that best-responds at full step swings in unison and the iteration never settles.
+        Storage is a price taker. Every battery runs a cyclic day, ending at the charge it began
+        with, at 86% round trip and $4/MWh of throughput for degradation. A market of price takers
+        clears where total cost is lowest, so the day is solved as one linear program, every
+        hour&rsquo;s dispatch and every battery&rsquo;s schedule together, and the prices are its
+        duals. At those prices no battery could earn more by trading differently. That matters most
+        in scarcity. When batteries can just cover a winter evening&rsquo;s shortfall, the evening
+        clears at what it costs them to refill overnight, losses and wear included, where an
+        hour-by-hour dispatch would put it at the cap or at the last gas unit. A fleet settled at
+        its Load Zone price answers a price it does not set at its own bus, which no single program
+        can express, so the day is re-solved with the fleet facing that zonal price until it stops
+        moving.
       </p>
       <p>
         The one control that changes the physics is <i>settled at</i>. A retail electric provider is
@@ -86,8 +92,11 @@ export default function Ercot() {
         The solver is checked rather than trusted: shift factors reproduce an independently coded DC
         power flow, an unconstrained hour prices every bus at &lambda;, and the LMP at all eight
         buses equals the derivative of total dispatch cost with respect to load at that bus, by
-        finite difference, in congested and scarcity cases alike. See{" "}
-        <code>tests/ercot.test.js</code>.
+        finite difference, in congested and scarcity cases alike. On a day with a battery that
+        derivative is of the whole day&rsquo;s cost, with the battery free to re-plan. Every solved
+        day is also checked as a market: at the prices the fleet is paid, no schedule from a separate
+        dynamic program out-earns its own. See <code>tests/ercot.test.js</code> and{" "}
+        <code>tests/ercot-model.test.js</code>.
       </p>
 
       <h2>where the numbers come from</h2>

@@ -1,13 +1,15 @@
-// The market equilibrium: storage bids as a price taker, SCED prices the result,
-// and the two are iterated to a fixed point.
+// The market equilibrium. Price-taking storage and a cost-minimising dispatch
+// clear at the optimum of one linear program over the whole day, so the day is
+// solved as that program and its duals are the prices.
 
 import {
   BUSES, ZONES, LINES, GTCS, CAPACITY, OFFER, CC_SPLIT, CT_SPLIT,
   shiftFactors, gtcShiftFactors,
 } from "./grid.js";
 import { DAYS } from "./days.js";
-import { buildUnits, makeLayout, solveHour } from "./sced.js";
+import { buildUnits, makeLayout, solveDay } from "./sced.js";
 import { arbitrage } from "./storage.js";
+import { invert } from "./linalg.js";
 
 const NB = BUSES.length;
 const NL = LINES.length;
@@ -82,15 +84,21 @@ export function mustRun() {
   return m;
 }
 
-// Fixed-point iteration. MAX_ITER caps the work per solve; the price-move test
-// is not trusted until WARMUP_ITERS have passed, since the first averaged
-// schedules can sit still by accident; PRICE_TOL is the largest change in any
-// bus-hour LMP, $/MWh, that counts as settled. A warm start is already near the
-// fixed point, so its step sequence starts WARM_STEP_OFFSET terms further in.
-export const MAX_ITER = 22;
-export const WARMUP_ITERS = 6;
-export const PRICE_TOL = 1.5;
-const WARM_STEP_OFFSET = 2;
+// Zonal settlement. A fleet paid its Load Zone price is answering a price it
+// does not set at its own bus, which no single program can express, so the day
+// is re-solved with the fleet facing that price until it stops moving.
+// ZONAL_TOL is the largest gap, $/MWh, between the zonal price the fleet was
+// solved against and the one the solve produced that counts as settled;
+// ZONAL_PASSES caps the work.
+export const ZONAL_TOL = 0.01;
+export const ZONAL_PASSES = 20;
+// Each pass is a fixed-point step, and a large fleet contracts slowly (the gap
+// falls by about a third a pass at 8M homes), so passes are mixed by Anderson
+// acceleration over the last ANDERSON_DEPTH of them. A pass that fails to
+// shrink the gap returns to the best pass so far and steps from it by half as
+// much; once that step is below MIN_STEP the price is not going to settle.
+const ANDERSON_DEPTH = 3;
+const MIN_STEP = 1 / 16;
 
 /**
  * The marginal $/kW-day the siting table shows: valued at the price the fleet
@@ -114,7 +122,6 @@ export function simulate(optsIn) {
   const must = mustRun();
   const ctx = { layout: LAYOUT, sf: SF, gsf: GSF };
 
-  // --- storage entities -------------------------------------------------------
   const weights = fleetWeights(o.repOnly);
   const entities = [];
   for (let b = 0; b < NB; b++) {
@@ -127,122 +134,130 @@ export function simulate(optsIn) {
       energy: (homes * o.kwhPerHome * (1 - o.backupReserve)) / 1000,
     });
   }
+  const active = entities.filter((e) => e.power > 0 && e.energy > 0);
+  const zonal = active.map((e) => e.cls === "resi" && o.signal === "zonal");
 
-  const ch = entities.map(() => new Float64Array(T));
-  const dis = entities.map(() => new Float64Array(T));
-  const soc = entities.map((e) => new Float64Array(T).fill(e.energy / 2));
-  if (optsIn && optsIn.warmStart) {
-    const w = optsIn.warmStart;
-    for (let e = 0; e < entities.length && e < w.ch.length; e++) {
-      const scale = w.power[e] > 0 ? entities[e].power / w.power[e] : 0;
-      if (!isFinite(scale) || scale <= 0) continue;
-      for (let t = 0; t < T; t++) {
-        ch[e][t] = w.ch[e][t] * scale;
-        dis[e][t] = w.dis[e][t] * scale;
-        soc[e][t] = w.soc[e][t] * scale;
-      }
-    }
-  }
+  // wedge[i]: what entity i is paid on top of its bus LMP, hour by hour, or
+  // null when it is paid its LMP
+  const solveAt = (wedge) => solveDay(ctx, {
+    load, avail, mustRun: must, roundTrip: o.roundTrip,
+    entities: active.map((e, i) => {
+      const w = wedge ? wedge[i] : null;
+      return {
+        bus: e.bus, power: e.power, energy: e.energy,
+        chCost: Float64Array.from({ length: T }, (_, t) => o.degCost + (w ? w[t] : 0)),
+        disCost: Float64Array.from({ length: T }, (_, t) => o.degCost - (w ? w[t] : 0)),
+      };
+    }),
+  });
+  const settled = zonal.some(Boolean)
+    ? settleZonal(solveAt, active, zonal, load)
+    : { day: solveAt(null), passes: 1, gap: 0 };
+  const { day } = settled;
+  if (!day || !day.ok) return null;
 
-  let hours = null;
-  let iters = 0;
-  let converged = false;
-
-  const runSCED = () => {
-    const out = [];
-    for (let t = 0; t < T; t++) {
-      const storNet = new Float64Array(NB);
-      const storHead = new Float64Array(NB);
-      for (let e = 0; e < entities.length; e++) {
-        const en = entities[e];
-        storNet[en.bus] += dis[e][t] - ch[e][t];
-        // A battery can offer reserve by stopping a charge as well as by
-        // discharging further, so headroom runs to twice its rating - but only
-        // as far as the charge in the cell can actually sustain it.
-        const head = Math.min(2 * en.power, en.power - (dis[e][t] - ch[e][t]));
-        storHead[en.bus] += Math.max(0, Math.min(head, soc[e][t]));
-      }
-      const r = solveHour(ctx, {
-        avail: avail[t], load: load[t], mustRun: must, storNet, storHead,
-      });
-      if (!r.ok) return null;
-      out.push(r);
-    }
-    return out;
+  const sched = (k) => entities.map((e) => {
+    const i = active.indexOf(e);
+    return i < 0 ? new Float64Array(T) : day[k][i];
+  });
+  const meta = {
+    converged: day.status === "optimal" && settled.gap < ZONAL_TOL,
+    iters: settled.iters ?? day.iters,
+    passes: settled.passes,
+    zonalGap: settled.gap,
   };
-
-  const zonePrices = (h) => {
-    const zp = {};
-    for (const z of ZONES) {
-      const zb = BUSES.map((b, i) => [b, i]).filter(([b]) => b.zone === z);
-      zp[z] = new Float64Array(T);
-      for (let t = 0; t < T; t++) {
-        let num = 0, den = 0;
-        for (const [, i] of zb) { num += h[t].lmp[i] * load[t][i]; den += load[t][i]; }
-        zp[z][t] = num / den;
-      }
-    }
-    return zp;
-  };
-
-  // Method of successive averages. Best-responding to the current price with a
-  // fixed step makes the whole fleet swing in unison and the iteration never
-  // settles; the 1/(k+1) step is Frank-Wolfe on the underlying welfare problem
-  // and does converge. `gap` is the relative distance between the fleet's
-  // current schedule and its best response - the convergence measure reported
-  // on the page.
-  const maxIter = o.maxIter ?? MAX_ITER;
-  let gap = Infinity;
-  const prevLmp = new Float64Array(T * NB).fill(NaN);
-  for (let it = 0; it < maxIter; it++) {
-    hours = runSCED();
-    if (!hours) break;
-    iters = it + 1;
-    const zp = zonePrices(hours);
-    const alpha = 1 / (it + 1 + (optsIn && optsIn.warmStart ? WARM_STEP_OFFSET : 0));
-
-    for (let e = 0; e < entities.length; e++) {
-      const en = entities[e];
-      if (en.power <= 0 || en.energy <= 0) continue;
-      const nodal = en.cls === "grid" || o.signal === "nodal";
-      const price = new Float64Array(T);
-      for (let t = 0; t < T; t++) price[t] = nodal ? hours[t].lmp[en.bus] : zp[BUSES[en.bus].zone][t];
-      const best = arbitrage(price, en.power, en.energy, o.roundTrip, o.degCost);
-
-      // Average the schedules, then net charge against discharge. Blending the
-      // two legs separately leaves an hour both charging and discharging, which
-      // burns round-trip losses for nothing and is not a schedule anyone would
-      // run; netting keeps every iterate physically meaningful.
-      const eff = Math.sqrt(o.roundTrip);
-      let level = soc[e][0] + alpha * (best.soc[0] - soc[e][0]);
-      for (let t = 0; t < T; t++) {
-        const c = ch[e][t] + alpha * (best.ch[t] - ch[e][t]);
-        const d = dis[e][t] + alpha * (best.dis[t] - dis[e][t]);
-        const net = d - c;
-        dis[e][t] = Math.max(0, net);
-        ch[e][t] = Math.max(0, -net);
-        soc[e][t] = level;
-        level = Math.min(en.energy, Math.max(0, level + eff * ch[e][t] - dis[e][t] / eff));
-      }
-    }
-
-    // Convergence is judged on the prices, since those are what everything
-    // downstream is read off.
-    let move = 0;
-    for (let t = 0; t < T; t++) {
-      for (let b = 0; b < NB; b++) move = Math.max(move, Math.abs(hours[t].lmp[b] - prevLmp[t * NB + b]));
-      for (let b = 0; b < NB; b++) prevLmp[t * NB + b] = hours[t].lmp[b];
-    }
-    gap = move;
-    if (it > WARMUP_ITERS && move < PRICE_TOL) { converged = true; break; }
-  }
-  hours = runSCED();
-  if (!hours) return null;
-
-  return pack(o, entities, ch, dis, soc, hours, load, avail, zonePrices(hours), { iters, converged, priceMove: gap });
+  return pack(o, entities, sched("ch"), sched("dis"), day.hours, load, zonePrices(day.hours, load), meta);
 }
 
-function pack(o, entities, ch, dis, soc, hours, load, avail, zp, meta) {
+/**
+ * Re-solve until every zonally settled entity was solved against the zonal
+ * price its solve produced. The first pass pays it its own bus LMP.
+ */
+function settleZonal(solveAt, active, zonal, load) {
+  const idx = active.map((_, i) => i).filter((i) => zonal[i]);
+  const n = idx.length * T;
+  const toWedge = (x) => active.map((_, i) => {
+    const k = idx.indexOf(i);
+    return k < 0 ? null : x.subarray(k * T, (k + 1) * T);
+  });
+  const targetOf = (day) => {
+    const zp = zonePrices(day.hours, load);
+    const g = new Float64Array(n);
+    idx.forEach((i, k) => {
+      const e = active[i];
+      for (let t = 0; t < T; t++) g[k * T + t] = zp[BUSES[e.bus].zone][t] - day.hours[t].lmp[e.bus];
+    });
+    return g;
+  };
+
+  let x = new Float64Array(n);
+  let hist = [];   // { x, f } of recent passes
+  let best = null, iters = 0, passes = 0, beta = 1;
+  while (passes < ZONAL_PASSES) {
+    const day = solveAt(toWedge(x));
+    passes += 1;
+    if (!day.ok) return { day, passes, gap: Infinity, iters };
+    iters += day.iters;
+    const f = targetOf(day).map((g, j) => g - x[j]);
+    const gap = f.reduce((a, v) => Math.max(a, Math.abs(v)), 0);
+    if (gap < ZONAL_TOL) return { day, passes, gap, iters };
+    if (!best || gap < best.gap) {
+      best = { x, f, gap, day };
+      hist.push({ x, f });
+      if (hist.length > ANDERSON_DEPTH + 1) hist.shift();
+    } else {
+      beta /= 2;
+      if (beta < MIN_STEP) break;
+      hist = [{ x: best.x, f: best.f }];
+    }
+    x = andersonStep(hist, beta);
+  }
+  return { day: best.day, passes, gap: best.gap, iters };
+}
+
+// Type-II Anderson mixing: the next point is the relaxed fixed-point step from
+// the combination of recent passes whose residual is smallest.
+function andersonStep(hist, beta) {
+  const { x, f } = hist[hist.length - 1];
+  const n = x.length;
+  const mk = hist.length - 1;
+  const next = Float64Array.from(x, (v, j) => v + beta * f[j]);
+  if (mk === 0) return next;
+  const dF = [], dX = [];
+  for (let k = 0; k < mk; k++) {
+    dF.push(Float64Array.from(hist[k + 1].f, (v, j) => v - hist[k].f[j]));
+    dX.push(Float64Array.from(hist[k + 1].x, (v, j) => v - hist[k].x[j]));
+  }
+  const M = dF.map((a) => dF.map((b) => a.reduce((s, v, j) => s + v * b[j], 0)));
+  const scale = M.reduce((s, r, k) => s + r[k], 0) / mk;
+  M.forEach((r, k) => { r[k] += 1e-10 * scale + 1e-300; });
+  const rhs = dF.map((a) => a.reduce((s, v, j) => s + v * f[j], 0));
+  const Minv = invert(M);
+  const gamma = Minv.map((r) => r.reduce((s, v, k) => s + v * rhs[k], 0));
+  for (let k = 0; k < mk; k++) {
+    for (let j = 0; j < n; j++) next[j] -= gamma[k] * (dX[k][j] + beta * dF[k][j]);
+  }
+  return next;
+}
+
+function zonePrices(hours, load) {
+  const zp = {};
+  for (const z of ZONES) {
+    zp[z] = new Float64Array(T);
+    for (let t = 0; t < T; t++) {
+      let num = 0, den = 0;
+      for (let b = 0; b < NB; b++) {
+        if (BUSES[b].zone !== z) continue;
+        num += hours[t].lmp[b] * load[t][b];
+        den += load[t][b];
+      }
+      zp[z][t] = num / den;
+    }
+  }
+  return zp;
+}
+
+function pack(o, entities, ch, dis, hours, load, zp, meta) {
   const lmp = Array.from({ length: NB }, (_, b) => Float64Array.from(hours.map((h) => h.lmp[b])));
   const cong = Array.from({ length: NB }, (_, b) => Float64Array.from(hours.map((h) => h.congestion[b])));
   const lambda = Float64Array.from(hours.map((h) => h.lambda));
@@ -297,7 +312,6 @@ function pack(o, entities, ch, dis, soc, hours, load, avail, zp, meta) {
     lmp, cong, lambda, curtail, shed, zp, binding,
     flows: hours.map((h) => h.flow),
     marginal, marginalZonal,
-    warmStart: { ch, dis, soc, power: entities.map((e) => e.power) },
     stats: {
       avgLoadWeighted: loadWeighted(),
       peakPrice: Math.max(...allP),
