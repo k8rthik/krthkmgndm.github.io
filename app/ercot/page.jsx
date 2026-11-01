@@ -37,8 +37,8 @@ export default function Ercot() {
       <ol>
         <li>
           <b>Congestion lives in surplus hours, not peak hours.</b> On the mild spring day the
-          Panhandle sits pinned at &minus;$8 for sixteen hours behind its export constraint while the
-          South coast clears near $30 &mdash; a $38 basis that is entirely congestion. On the summer
+          Panhandle sits pinned at &minus;$8 for about fourteen hours, from 18:00 through to the
+          morning, behind its export constraint while the South coast clears near $30 &mdash; a $38 basis that is entirely congestion. On the summer
           peak evening, nothing binds at all. West Texas is not export-constrained when the whole
           state wants the power.
         </li>

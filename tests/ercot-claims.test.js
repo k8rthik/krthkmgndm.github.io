@@ -9,7 +9,7 @@
 //
 // Tolerances follow how each figure is rounded in the text: "$38" is a whole
 // dollar (±0.5), "$5.50" and "$0.03" are to the cent (±0.005), "18.3 GWh" is to
-// a tenth (±0.05), "sixteen hours" is exact.
+// a tenth (±0.05), "about fourteen hours" is ±1.
 //
 // A claim the current model does not reproduce is marked `todo` with the
 // model's number: the assertion stays at the prose's figure (never loosened)
@@ -42,11 +42,16 @@ const hours = (r) => Array.from(r.lambda.keys());
 const pinnedHours = (r) => hours(r).filter((t) => Math.abs(r.lmp[P][t] - WIND_OFFER) < PINNED_EPS);
 
 describe("congestion lives in surplus hours", () => {
-  test("spring: the Panhandle sits at -$8 for sixteen hours",
-    { todo: "model pins the Panhandle for 14 hours (13 with no fleet), not 16" },
-    () => {
-      assert.equal(pinnedHours(spring.run).length, 16);
-    });
+  test("spring: the Panhandle sits at -$8 for about fourteen hours, from 18:00 into the morning", () => {
+    // one unbroken run that opens at 18:00 and closes before noon
+    for (const r of [spring.base, spring.run]) {
+      const pinned = pinnedHours(r);
+      within(pinned.length, 14, 1, "pinned hours");
+      const run = pinned.map((_, i) => (18 + i) % 24);
+      assert.deepEqual(pinned, [...run].sort((a, b) => a - b), "contiguous from 18:00");
+      assert.ok(run.at(-1) < 12, `pinned until ${run.at(-1)}:00`);
+    }
+  });
 
   test("spring: a $38 basis to the South coast, entirely congestion", () => {
     // basis = SRGV - PANH at the hour it is widest; both buses share lambda,
