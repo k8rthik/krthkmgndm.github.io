@@ -1,7 +1,7 @@
 // Tests for the small pure pieces around the nodal-price model: the slider
 // mapping, the map shading, the matrix inverse, must-run nuclear and which
-// marginal value the siting table reads. Expectations are worked by hand in
-// the comments.
+// marginal value the siting table reads, and the equilibrium property every
+// solved day must have. Expectations are worked by hand in the comments.
 import { test, describe } from "node:test";
 import assert from "node:assert/strict";
 
@@ -13,10 +13,11 @@ import {
 } from "../components/ercot/shade.js";
 import { invert } from "../components/ercot/linalg.js";
 import {
-  DEFAULTS, NUCLEAR_AVAILABILITY, mustRun, simulate, siteValues,
+  DEFAULTS, NUCLEAR_AVAILABILITY, fleetWeights, mustRun, simulate, siteValues,
 } from "../components/ercot/engine.js";
-import { BUS_INDEX } from "../components/ercot/grid.js";
-import { DAYS } from "../components/ercot/days.js";
+import { BUSES, BUS_INDEX } from "../components/ercot/grid.js";
+import { DAYS, DAY_IDS } from "../components/ercot/days.js";
+import { arbitrage } from "../components/ercot/storage.js";
 
 const close = (a, b, tol, msg) =>
   assert.ok(Math.abs(a - b) < tol, `${msg ?? ""} ${a} != ${b} (tol ${tol})`);
@@ -167,4 +168,38 @@ describe("siting follows the settlement signal", () => {
     assert.equal(siteValues(zonal), zonal.marginalZonal);
     assert.equal(siteValues(nodal), nodal.marginal);
   });
+});
+
+describe("the day clears as a market", () => {
+  // A price-taking equilibrium has two halves: the solve has settled, and at
+  // the prices the fleet is paid it could not earn more by trading
+  // differently. The second is checked against storage.js's own dynamic
+  // program, an independent best response: it searches a discrete grid of
+  // charge levels, so it can match the fleet's schedule but never beat it by
+  // more than rounding. Sizing follows the page: homes land by fleetWeights,
+  // each with Gen 1's 11.4 kW / 25 kWh, 20% held back.
+  const HOMES = 20000;
+  const REGRET_TOL = 0.005; // $/kW-day, the precision the page quotes fleet revenue to
+  const todo = "the MSA fixed point stops at its iteration cap; winter's fleet earns $5.66/kW-day where a best response at the same prices earns $8.07";
+  for (const day of DAY_IDS) {
+    for (const signal of ["zonal", "nodal"]) {
+      const run = simulate({ day, homes: HOMES, signal });
+      test(`${day}, ${signal}: the solve settles`, { todo }, () => {
+        assert.ok(run.meta.converged, JSON.stringify(run.meta));
+      });
+      test(`${day}, ${signal}: the fleet could not earn more at the prices it is paid`, { todo }, () => {
+        const w = fleetWeights(DEFAULTS.repOnly);
+        let best = 0, power = 0;
+        BUSES.forEach((bus, b) => {
+          const kw = HOMES * w[b] * DEFAULTS.kwPerHome;
+          const kwh = HOMES * w[b] * DEFAULTS.kwhPerHome * (1 - DEFAULTS.backupReserve);
+          const price = signal === "zonal" ? run.zp[bus.zone] : run.lmp[b];
+          best += arbitrage(price, kw / 1000, kwh / 1000, DEFAULTS.roundTrip, DEFAULTS.degCost).value;
+          power += kw;
+        });
+        assert.ok(run.stats.fleetRevPerKWday >= best / power - REGRET_TOL,
+          `fleet earns ${run.stats.fleetRevPerKWday}, a best response earns ${best / power}`);
+      });
+    }
+  }
 });
