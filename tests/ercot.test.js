@@ -4,7 +4,8 @@
 //
 // The strong one is "LMP == dCost/dLoad": the model computes prices from the
 // LP's duals, and the test computes them by perturbing load and re-solving.
-// Those are different routes to the same number.
+// Those are different routes to the same number. It is checked for single
+// hours and for a day in which a battery re-plans around the change.
 import { test, describe } from "node:test";
 import assert from "node:assert/strict";
 
@@ -13,7 +14,7 @@ import {
   BUSES, LINES, GTCS, BUS_INDEX, CAPACITY, OFFER, CC_SPLIT, CT_SPLIT,
   shiftFactors, gtcShiftFactors,
 } from "../components/ercot/grid.js";
-import { buildUnits, makeLayout, solveHour } from "../components/ercot/sced.js";
+import { buildUnits, makeLayout, solveDay, solveHour } from "../components/ercot/sced.js";
 import { arbitrage } from "../components/ercot/storage.js";
 import { fleetWeights, NUCLEAR_AVAILABILITY } from "../components/ercot/engine.js";
 
@@ -27,11 +28,13 @@ const CTX = { layout: makeLayout(UNITS), sf: SF, gsf: GSF };
 const close = (a, b, tol, msg) =>
   assert.ok(Math.abs(a - b) < tol, `${msg ?? ""} ${a} != ${b} (tol ${tol})`);
 
-const row = (n, pairs, sense, rhs) => {
-  const coef = new Float64Array(n);
-  for (const [j, v] of pairs) coef[j] = v;
-  return { coef, sense, rhs };
-};
+const row = (pairs, sense, rhs) => ({
+  idx: pairs.map(([j]) => j),
+  val: pairs.map(([, v]) => v),
+  lo: sense === "<" ? -Infinity : rhs,
+  hi: sense === ">" ? Infinity : rhs,
+});
+const shift = (r, d) => ({ ...r, lo: r.lo + d, hi: r.hi + d });
 
 // An hour built from scratch: every unit at the given capacity factor, load
 // split by each bus's share of a total, no storage.
@@ -53,15 +56,15 @@ function hour({ totalLoad, windCF, solarCF }) {
   };
 }
 
-describe("simplex", () => {
+describe("linear programs", () => {
   test("solves a hand-computed program and reports its shadow price", () => {
     // min -x-y subject to x+y<=4, x<=3, y<=3. Optimum -4; one more unit of
     // the first constraint is worth exactly 1.
-    const r = solveLP(2, [-1, -1], [
-      row(2, [[0, 1], [1, 1]], "<", 4),
-      row(2, [[0, 1]], "<", 3),
-      row(2, [[1, 1]], "<", 3),
-    ]);
+    const r = solveLP({ cost: [-1, -1], rows: [
+      row([[0, 1], [1, 1]], "<", 4),
+      row([[0, 1]], "<", 3),
+      row([[1, 1]], "<", 3),
+    ] });
     close(r.obj, -4, 1e-9, "objective");
     close(r.y[0], -1, 1e-9, "shadow price");
   });
@@ -69,10 +72,10 @@ describe("simplex", () => {
   test("handles equalities and a binding upper bound", () => {
     // min 2x+3y, x+y=10, x<=6 -> x=6, y=4, cost 24. Raising the requirement
     // by 1 costs 3 (the expensive unit); raising the cap by 1 saves 1.
-    const r = solveLP(2, [2, 3], [
-      row(2, [[0, 1], [1, 1]], "=", 10),
-      row(2, [[0, 1]], "<", 6),
-    ]);
+    const r = solveLP({ cost: [2, 3], rows: [
+      row([[0, 1], [1, 1]], "=", 10),
+      row([[0, 1]], "<", 6),
+    ] });
     close(r.obj, 24, 1e-9);
     close(r.x[0], 6, 1e-9);
     close(r.y[0], 3, 1e-9, "requirement");
@@ -88,16 +91,15 @@ describe("simplex", () => {
       const cost = Array.from({ length: n }, () => rnd() * 10);
       const rows = [];
       for (let i = 0; i < 4; i++) {
-        const coef = new Float64Array(n);
-        for (let j = 0; j < n; j++) coef[j] = rnd() * 2 - 0.5;
-        rows.push({ coef, sense: i === 0 ? "=" : ">", rhs: rnd() * 10 });
+        const pairs = Array.from({ length: n }, (_, j) => [j, rnd() * 2 - 0.5]);
+        rows.push(row(pairs, i === 0 ? "=" : ">", rnd() * 10));
       }
-      for (let j = 0; j < n; j++) rows.push(row(n, [[j, 1]], "<", 6));
-      const base = solveLP(n, cost, rows);
+      for (let j = 0; j < n; j++) rows.push(row([[j, 1]], "<", 6));
+      const base = solveLP({ cost, rows });
       if (base.status !== "optimal") continue;
       for (let i = 0; i < 4; i++) {
-        const bumped = rows.map((r, k) => (k === i ? { ...r, rhs: r.rhs + 1e-5 } : r));
-        const up = solveLP(n, cost, bumped);
+        const bumped = rows.map((r, k) => (k === i ? shift(r, 1e-5) : r));
+        const up = solveLP({ cost, rows: bumped });
         if (up.status !== "optimal") continue;
         close((up.obj - base.obj) / 1e-5, base.y[i], 1e-3, `trial ${trial} row ${i}`);
         checked += 1;
@@ -212,6 +214,49 @@ describe("dispatch pricing", () => {
     assert.ok(r.muG.some((m) => m > 0.01), "fixture should congest");
     for (let b = 0; b < NB; b++) close(r.lmp[b] - r.lambda, r.congestion[b], 1e-6, BUSES[b].id);
   });
+});
+
+describe("pricing a day with storage", () => {
+  // The same definition of an LMP, on a four-hour day solved as one program
+  // with a 3 GW / 6 GWh battery at DFW that plans across all four hours.
+  // Moving load at one bus-hour lets the battery re-plan, so the derivative is
+  // of the whole day's cost. Where the cost has a kink the price may sit
+  // anywhere between the two one-sided derivatives, so it is held between them.
+  const hours = [
+    hour({ totalLoad: 45000, windCF: 0.75, solarCF: 0.9 }),   // surplus, exports constrained
+    hour({ totalLoad: 75000, windCF: 0.35, solarCF: 0.5 }),   // tight
+    hour({ totalLoad: 87000, windCF: 0.15, solarCF: 0.05 }),  // scarcity
+    hour({ totalLoad: 60000, windCF: 0.60, solarCF: 0.8 }),   // shoulder, congested
+  ];
+  const T = hours.length;
+  const battery = {
+    bus: BUS_INDEX.NDFW, power: 3000, energy: 6000,
+    chCost: Array(T).fill(4), disCost: Array(T).fill(4),
+  };
+  const solve = (bump) => solveDay(CTX, {
+    avail: hours.map((h) => h.avail),
+    load: hours.map((h, t) => Float64Array.from(h.load, (v, b) => (bump && bump.t === t && bump.b === b ? v + bump.d : v))),
+    mustRun: hours[0].mustRun,
+    roundTrip: 0.86,
+    entities: [battery],
+  });
+  const base = solve(null);
+
+  test("the battery discharges flat out into the scarcity hour", () => {
+    // $5,000 against a surplus hour near $0 dwarfs any round-trip loss
+    close(base.dis[0][2], 3000, 1e-3, "MW at hour 2");
+  });
+
+  for (let t = 0; t < T; t++) {
+    test(`hour ${t}: every bus prices between the cost of one less and one more MWh of load`, () => {
+      for (let b = 0; b < NB; b++) {
+        const right = (solve({ t, b, d: 0.5 }).cost - base.cost) / 0.5;
+        const left = (base.cost - solve({ t, b, d: -0.5 }).cost) / 0.5;
+        const p = base.hours[t].lmp[b];
+        assert.ok(left - 0.05 <= p && p <= right + 0.05, `${BUSES[b].id}: ${left} <= ${p} <= ${right}`);
+      }
+    });
+  }
 });
 
 describe("storage arbitrage", () => {

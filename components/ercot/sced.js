@@ -1,18 +1,21 @@
-// One hour of security-constrained economic dispatch, priced the way ERCOT
-// prices it:  LMP_b = lambda - sum_k SF_bk * mu_k
+// Security-constrained economic dispatch, priced the way ERCOT prices it:
+//   LMP_b = lambda - sum_k SF_bk * mu_k
 //
-// Storage dispatch enters as a fixed injection; the outer fixed point in
-// engine.js is what decides it.
+// solveDay dispatches a run of hours as one linear program. Storage the program
+// schedules is a set of variables coupling each hour to the next through its
+// state of charge; storage injections given as data (`fixedNet`/`fixedHead`)
+// are constants. solveHour is the one-hour case with all storage given.
 
 import { solveLP, LP_OPTIMAL } from "./lp.js";
 import {
-  BUSES, LINES, GTCS, BUS_INDEX, ASDC, AS_REQ, AS_STORAGE_CAP, SWCAP, LOW_CAP,
+  BUSES, LINES, GTCS, ASDC, AS_REQ, AS_STORAGE_CAP, SWCAP, LOW_CAP,
 } from "./grid.js";
 
 const NB = BUSES.length;
 const NL = LINES.length;
 const NG = GTCS.length;
 const GAS_FUELS = new Set(["cc_a", "cc_b", "ct_a", "ct_b", "ct_c"]);
+const ST = 4;   // variables per storage entity per hour: charge, discharge, state of charge, reserve headroom
 
 /**
  * Build the static variable layout. `units` are dispatchable generation blocks;
@@ -55,175 +58,186 @@ export function makeLayout(units) {
 }
 
 /**
- * @param {object} ctx  { layout, sf, gsf } (the day's thermal derate is
- *                      already folded into hour.avail by the caller)
+ * @param {object} ctx  { layout, sf, gsf }
  * @param {object} hour { avail: Float64Array(nUnits), load: Float64Array(NB),
  *                        mustRun: Float64Array(NB), storNet: Float64Array(NB),
  *                        storHead: Float64Array(NB) }
  */
 export function solveHour(ctx, hour) {
+  const day = solveDay(ctx, {
+    avail: [hour.avail], load: [hour.load], mustRun: hour.mustRun,
+    fixedNet: [hour.storNet], fixedHead: [hour.storHead], entities: [],
+  });
+  if (!day.ok) return { ok: false, status: day.status };
+  return { ok: true, ...day.hours[0], cost: day.cost };
+}
+
+/**
+ * @param {object} ctx
+ * @param {object} day  { avail: [T][nUnits], load: [T][NB], mustRun: [NB],
+ *   fixedNet?: [T][NB], fixedHead?: [T][NB], roundTrip?,
+ *   entities: [{ bus, power, energy, chCost: [T], disCost: [T] }] }
+ *   Each entity runs a cyclic day: it ends at the state of charge it began at.
+ *   chCost/disCost are $/MWh on top of the price it is paid.
+ */
+export function solveDay(ctx, day) {
   const { layout, sf, gsf } = ctx;
-  const { units, gasBus, off, nVar } = layout;
-  const { avail, load, mustRun, storNet, storHead } = hour;
+  const { units, gasBus, off } = layout;
   const nU = units.length;
+  const T = day.load.length;
+  const ents = day.entities;
+  const eff = Math.sqrt(day.roundTrip ?? 1);
+  const per = layout.nVar + ST * ents.length;
+  const V = (t, j) => t * per + j;
+  const E = (t, e, k) => t * per + layout.nVar + ST * e + k;   // k: 0 ch, 1 dis, 2 soc, 3 head
 
-  const cost = new Float64Array(nVar);
-  for (let u = 0; u < nU; u++) cost[off.g + u] = units[u].cost;
-  for (let b = 0; b < NB; b++) cost[off.shed + b] = SWCAP;
-  for (let s = 0; s < ASDC.length; s++) cost[off.seg + s] = ASDC[s].price;
-
-  // const_b is everything injected at b that SCED is not choosing this hour.
-  const konst = new Float64Array(NB);
-  for (let b = 0; b < NB; b++) konst[b] = mustRun[b] + storNet[b] - load[b];
-
+  const cost = new Float64Array(T * per);
+  const upper = new Float64Array(T * per).fill(Infinity);
   const rows = [];
-  const rowIx = {};
+  const ix = [];   // per hour: row indices for reading prices back
+  const border = [];
+  const row = (idx, val, lo, hi) => { rows.push({ idx, val, lo, hi }); return rows.length - 1; };
 
-  // --- energy balance --------------------------------------------------------
-  {
-    const coef = new Float64Array(nVar);
-    for (let u = 0; u < nU; u++) coef[off.g + u] = 1;
-    for (let b = 0; b < NB; b++) coef[off.shed + b] = 1;
-    let rhs = 0;
-    for (let b = 0; b < NB; b++) rhs -= konst[b];
-    rowIx.energy = rows.length;
-    rows.push({ coef, sense: "=", rhs });
-  }
+  for (let t = 0; t < T; t++) {
+    const avail = day.avail[t], load = day.load[t];
+    const fixedNet = day.fixedNet ? day.fixedNet[t] : new Float64Array(NB);
+    const fixedHead = day.fixedHead ? day.fixedHead[t] : new Float64Array(NB);
+    for (let u = 0; u < nU; u++) { cost[V(t, off.g + u)] = units[u].cost; upper[V(t, off.g + u)] = Math.max(0, avail[u]); }
+    for (let b = 0; b < NB; b++) { cost[V(t, off.shed + b)] = SWCAP; upper[V(t, off.shed + b)] = load[b]; }
+    for (let s = 0; s < ASDC.length; s++) { cost[V(t, off.seg + s)] = ASDC[s].price; upper[V(t, off.seg + s)] = ASDC[s].width; }
+    ents.forEach((en, e) => {
+      cost[E(t, e, 0)] = en.chCost[t];
+      cost[E(t, e, 1)] = en.disCost[t];
+      upper[E(t, e, 0)] = en.power;
+      upper[E(t, e, 1)] = en.power;
+      upper[E(t, e, 2)] = en.energy;
+      upper[E(t, e, 3)] = 2 * en.power;
+    });
 
-  // --- line limits, both directions -----------------------------------------
-  rowIx.linePos = rows.length;
-  for (let l = 0; l < NL; l++) {
-    let K = 0;
-    for (let b = 0; b < NB; b++) K += sf[l][b] * konst[b];
-    const cp = new Float64Array(nVar);
-    const cn = new Float64Array(nVar);
-    for (let u = 0; u < nU; u++) { cp[off.g + u] = sf[l][units[u].bus]; cn[off.g + u] = -sf[l][units[u].bus]; }
-    for (let b = 0; b < NB; b++) { cp[off.shed + b] = sf[l][b]; cn[off.shed + b] = -sf[l][b]; }
-    rows.push({ coef: cp, sense: "<", rhs: LINES[l].limit - K });
-    rows.push({ coef: cn, sense: "<", rhs: LINES[l].limit + K });
-  }
+    // konst_b is everything injected at b that the program is not choosing.
+    const konst = new Float64Array(NB);
+    for (let b = 0; b < NB; b++) konst[b] = day.mustRun[b] + fixedNet[b] - load[b];
 
-  // --- generic transmission constraints -------------------------------------
-  rowIx.gtc = rows.length;
-  for (let g = 0; g < NG; g++) {
-    let K = 0;
-    for (let b = 0; b < NB; b++) K += gsf[g][b] * konst[b];
-    const coef = new Float64Array(nVar);
-    for (let u = 0; u < nU; u++) coef[off.g + u] = gsf[g][units[u].bus];
-    for (let b = 0; b < NB; b++) coef[off.shed + b] = gsf[g][b];
-    rows.push({ coef, sense: "<", rhs: GTCS[g].limit - K });
-  }
+    // Rows that read this hour's state of charge come first and the rows that
+    // write the next hour's come last, so the coupling stays inside the band.
+    // A battery can offer reserve by stopping a charge as well as by
+    // discharging further, so headroom runs to twice its rating - but only as
+    // far as the charge in the cell can sustain it.
+    ents.forEach((_, e) => row([E(t, e, 3), E(t, e, 2)], [1, -1], -Infinity, 0));
 
-  // --- reserve balance against the ASDC -------------------------------------
-  {
-    const coef = new Float64Array(nVar);
-    for (let k = 0; k < gasBus.length; k++) coef[off.rGas + k] = 1;
-    for (let b = 0; b < NB; b++) coef[off.rStor + b] = 1;
-    for (let s = 0; s < ASDC.length; s++) coef[off.seg + s] = 1;
-    rowIx.reserve = rows.length;
-    rows.push({ coef, sense: "=", rhs: AS_REQ });
-  }
-
-  // --- duration-limited resources may carry only part of the requirement ----
-  {
-    const coef = new Float64Array(nVar);
-    for (let b = 0; b < NB; b++) coef[off.rStor + b] = 1;
-    rowIx.storShare = rows.length;
-    rows.push({ coef, sense: "<", rhs: AS_STORAGE_CAP * AS_REQ });
-  }
-
-  // --- gas headroom: energy plus reserve cannot exceed installed gas ---------
-  rowIx.gasHead = rows.length;
-  for (let k = 0; k < gasBus.length; k++) {
-    const b = gasBus[k];
-    const coef = new Float64Array(nVar);
-    let capMW = 0;
-    for (let u = 0; u < nU; u++) {
-      if (units[u].bus === b && GAS_FUELS.has(units[u].fuel)) {
-        coef[off.g + u] = 1;
-        capMW += avail[u];
-      }
+    // Energy balance, then the network rows: a unit, a shed block or a battery
+    // at bus b loads each constraint by its shift factor.
+    const inj = (coefOf) => {
+      const idx = [], val = [];
+      for (let u = 0; u < nU; u++) { idx.push(V(t, off.g + u)); val.push(coefOf(units[u].bus)); }
+      for (let b = 0; b < NB; b++) { idx.push(V(t, off.shed + b)); val.push(coefOf(b)); }
+      ents.forEach((en, e) => {
+        idx.push(E(t, e, 1), E(t, e, 0));
+        val.push(coefOf(en.bus), -coefOf(en.bus));
+      });
+      return [idx, val];
+    };
+    const at = {};
+    {
+      let rhs = 0;
+      for (let b = 0; b < NB; b++) rhs -= konst[b];
+      at.energy = row(...inj(() => 1), rhs, rhs);
     }
-    coef[off.rGas + k] = 1;
-    rows.push({ coef, sense: "<", rhs: capMW });
+    at.line = [];
+    for (let l = 0; l < NL; l++) {
+      let K = 0;
+      for (let b = 0; b < NB; b++) K += sf[l][b] * konst[b];
+      at.line.push(row(...inj((b) => sf[l][b]), -LINES[l].limit - K, LINES[l].limit - K));
+    }
+    at.gtc = [];
+    for (let g = 0; g < NG; g++) {
+      let K = 0;
+      for (let b = 0; b < NB; b++) K += gsf[g][b] * konst[b];
+      at.gtc.push(row(...inj((b) => gsf[g][b]), -Infinity, GTCS[g].limit - K));
+    }
+
+    // Reserve balance against the ASDC, with duration-limited resources capped
+    // at their share of it.
+    {
+      const idx = [];
+      gasBus.forEach((_, k) => idx.push(V(t, off.rGas + k)));
+      for (let b = 0; b < NB; b++) idx.push(V(t, off.rStor + b));
+      for (let s = 0; s < ASDC.length; s++) idx.push(V(t, off.seg + s));
+      at.reserve = row(idx, idx.map(() => 1), AS_REQ, AS_REQ);
+      const st = Array.from({ length: NB }, (_, b) => V(t, off.rStor + b));
+      row(st, st.map(() => 1), -Infinity, AS_STORAGE_CAP * AS_REQ);
+    }
+    // Gas headroom: energy plus reserve cannot exceed installed gas.
+    gasBus.forEach((b, k) => {
+      const idx = [V(t, off.rGas + k)];
+      let capMW = 0;
+      for (let u = 0; u < nU; u++) {
+        if (units[u].bus === b && GAS_FUELS.has(units[u].fuel)) { idx.push(V(t, off.g + u)); capMW += avail[u]; }
+      }
+      row(idx, idx.map(() => 1), -Infinity, capMW);
+    });
+    // Storage reserve at a bus is what its batteries leave of their headroom.
+    for (let b = 0; b < NB; b++) {
+      const idx = [V(t, off.rStor + b)], val = [1];
+      ents.forEach((en, e) => { if (en.bus === b) { idx.push(E(t, e, 3)); val.push(-1); } });
+      row(idx, val, -Infinity, fixedHead[b]);
+    }
+    ents.forEach((en, e) => row([E(t, e, 3), E(t, e, 1), E(t, e, 0)], [1, 1, -1], -Infinity, en.power));
+    ents.forEach((_, e) => {
+      const r = row([E((t + 1) % T, e, 2), E(t, e, 2), E(t, e, 0), E(t, e, 1)], [1, -1, -eff, 1 / eff], 0, 0);
+      if (t === T - 1 && T > 1) border.push(r);
+    });
+    ix.push({ ...at, konst });
   }
 
-  // --- simple upper bounds, carried as rows ---------------------------------
-  const bound = (j, ub) => {
-    const coef = new Float64Array(nVar);
-    coef[j] = 1;
-    rows.push({ coef, sense: "<", rhs: Math.max(0, ub) });
-  };
-  rowIx.gBound = rows.length;
-  for (let u = 0; u < nU; u++) bound(off.g + u, avail[u]);
-  rowIx.rStorBound = rows.length;
-  for (let b = 0; b < NB; b++) bound(off.rStor + b, storHead[b]);
-  rowIx.shedBound = rows.length;
-  for (let b = 0; b < NB; b++) bound(off.shed + b, load[b]);
-  rowIx.segBound = rows.length;
-  for (let s = 0; s < ASDC.length; s++) bound(off.seg + s, ASDC[s].width);
+  const res = solveLP({ cost, upper, rows, border });
+  if (res.status !== LP_OPTIMAL) return { ok: false, status: res.status, iters: res.iters };
+  const { x, y, upperDual } = res;
 
-  const res = solveLP(nVar, cost, rows);
-  if (res.status !== LP_OPTIMAL) {
-    return { ok: false, status: res.status };
-  }
-  const { x, y } = res;
+  const hours = ix.map((at, t) => {
+    const lambda = y[at.energy];
+    const mu = Float64Array.from(at.line, (r) => -y[r]);
+    const muG = Float64Array.from(at.gtc, (r) => -y[r]);
+    const lmp = new Float64Array(NB);
+    const congestion = new Float64Array(NB);
+    for (let b = 0; b < NB; b++) {
+      let c = 0;
+      for (let l = 0; l < NL; l++) c -= sf[l][b] * mu[l];
+      for (let g = 0; g < NG; g++) c -= gsf[g][b] * muG[g];
+      congestion[b] = c;
+      lmp[b] = clamp(lambda + c - upperDual[V(t, off.shed + b)], LOW_CAP, SWCAP);
+    }
 
-  // --- prices ----------------------------------------------------------------
-  const lambda = y[rowIx.energy];
-  const mu = new Float64Array(NL);
-  for (let l = 0; l < NL; l++) {
-    mu[l] = -(y[rowIx.linePos + 2 * l] - y[rowIx.linePos + 2 * l + 1]);
-  }
-  const muG = new Float64Array(NG);
-  for (let g = 0; g < NG; g++) muG[g] = -y[rowIx.gtc + g];
+    const gen = new Float64Array(nU);
+    for (let u = 0; u < nU; u++) gen[u] = x[V(t, off.g + u)];
+    const shed = new Float64Array(NB);
+    for (let b = 0; b < NB; b++) shed[b] = x[V(t, off.shed + b)];
+    const netInj = new Float64Array(NB);
+    for (let u = 0; u < nU; u++) netInj[units[u].bus] += gen[u];
+    for (let b = 0; b < NB; b++) netInj[b] += shed[b] + at.konst[b];
+    ents.forEach((en, e) => { netInj[en.bus] += x[E(t, e, 1)] - x[E(t, e, 0)]; });
+    const flow = new Float64Array(NL);
+    for (let l = 0; l < NL; l++) for (let b = 0; b < NB; b++) flow[l] += sf[l][b] * netInj[b];
+    const gtcFlow = new Float64Array(NG);
+    for (let g = 0; g < NG; g++) for (let b = 0; b < NB; b++) gtcFlow[g] += gsf[g][b] * netInj[b];
 
-  const lmp = new Float64Array(NB);
-  const congestion = new Float64Array(NB);
-  for (let b = 0; b < NB; b++) {
-    let c = 0;
-    for (let l = 0; l < NL; l++) c -= sf[l][b] * mu[l];
-    for (let g = 0; g < NG; g++) c -= gsf[g][b] * muG[g];
-    congestion[b] = c;
-    lmp[b] = clamp(lambda + c + y[rowIx.shedBound + b], LOW_CAP, SWCAP);
-  }
-  const reservePrice = y[rowIx.reserve];
+    let reserveProcured = 0;
+    gasBus.forEach((_, k) => { reserveProcured += x[V(t, off.rGas + k)]; });
+    for (let b = 0; b < NB; b++) reserveProcured += x[V(t, off.rStor + b)];
+    let curtailed = 0;
+    for (let u = 0; u < nU; u++) {
+      if (units[u].fuel === "wind" || units[u].fuel === "solar") curtailed += day.avail[t][u] - gen[u];
+    }
+    return {
+      lambda, lmp, congestion, mu, muG, flow, gtcFlow,
+      gen, shed, netInj, reservePrice: y[at.reserve], reserveProcured, curtailed,
+    };
+  });
 
-  // --- physical results ------------------------------------------------------
-  const gen = new Float64Array(nU);
-  for (let u = 0; u < nU; u++) gen[u] = x[off.g + u];
-  const shed = new Float64Array(NB);
-  for (let b = 0; b < NB; b++) shed[b] = x[off.shed + b];
-
-  const netInj = new Float64Array(NB);
-  for (let u = 0; u < nU; u++) netInj[units[u].bus] += gen[u];
-  for (let b = 0; b < NB; b++) netInj[b] += shed[b] + konst[b];
-
-  const flow = new Float64Array(NL);
-  for (let l = 0; l < NL; l++) {
-    let f = 0;
-    for (let b = 0; b < NB; b++) f += sf[l][b] * netInj[b];
-    flow[l] = f;
-  }
-  const gtcFlow = new Float64Array(NG);
-  for (let g = 0; g < NG; g++) {
-    let f = 0;
-    for (let b = 0; b < NB; b++) f += gsf[g][b] * netInj[b];
-    gtcFlow[g] = f;
-  }
-
-  let reserveProcured = 0;
-  for (let k = 0; k < gasBus.length; k++) reserveProcured += x[off.rGas + k];
-  for (let b = 0; b < NB; b++) reserveProcured += x[off.rStor + b];
-
-  let curtailed = 0;
-  for (let u = 0; u < nU; u++) {
-    if (units[u].fuel === "wind" || units[u].fuel === "solar") curtailed += avail[u] - gen[u];
-  }
-
+  const schedule = (k) => ents.map((_, e) => Float64Array.from({ length: T }, (_, t) => x[E(t, e, k)]));
   return {
-    ok: true, lambda, lmp, congestion, mu, muG, flow, gtcFlow,
-    gen, shed, netInj, reservePrice, reserveProcured, curtailed, cost: res.obj,
+    ok: true, status: res.status, iters: res.iters, cost: res.obj,
+    hours, ch: schedule(0), dis: schedule(1), soc: schedule(2),
   };
 }
 
