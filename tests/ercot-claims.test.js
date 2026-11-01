@@ -3,24 +3,30 @@
 // scenario each sentence describes and hold the prose to it.
 //
 // Scenario: what a reader sees on first load. The page opens at Base today
-// (20,000 homes, Gen 1, 20% held back, settled at the Load Zone price, REP
-// territory only), next to the same day with no fleet.
+// (Gen 1, 20% held back, settled at the Load Zone price, REP territory only),
+// next to the same day with no fleet. Fleet sizes go through the page's own
+// logarithmic slider, so "20,000 homes" is the 20,055 the slider lands on and
+// the "1M homes" mark is 998,448.
 //
 // Tolerances follow how each figure is rounded in the text: "$38" is a whole
-// dollar (±0.5), "$5.50" and "$0.03" are to the cent (±0.005), "18.3 GWh" is to
-// a tenth (±0.05), "about fourteen hours" is ±1.
+// dollar (±0.5), "$8.06", "$0.10" and "$0.03" are to the cent (±0.005),
+// "13.3 GWh" is to a tenth (±0.05), "none is shed" is under the 0.05 GWh the
+// page rounds to 0.0, "about fourteen hours" is ±1.
 //
 // A claim the current model does not reproduce is marked `todo` with the
 // model's number: the assertion stays at the prose's figure (never loosened)
 // and still runs, but the suite stays green until the prose or the model is
-// changed on purpose.
+// changed on purpose. None is marked today.
 import { test, describe } from "node:test";
 import assert from "node:assert/strict";
 
 import { DEFAULTS, simulate } from "../components/ercot/engine.js";
 import { BUS_INDEX, SWCAP, LOW_CAP } from "../components/ercot/grid.js";
+import { MAX_HOMES, homesFromSlider, sliderFromHomes } from "../components/ercot/format.js";
 
-const PAGE_HOMES = 20000;
+const onSlider = (homes) => homesFromSlider(sliderFromHomes(homes, MAX_HOMES), MAX_HOMES);
+const PAGE_HOMES = onSlider(20000);
+const MILLION_MARK = onSlider(1e6);
 const PINNED_EPS = 0.01; // $/MWh: a bus "sits at -$8" when its LMP is -8 to the cent
 const WIND_OFFER = -8;
 
@@ -78,24 +84,30 @@ describe("congestion lives in surplus hours", () => {
 });
 
 describe("cheap is not the same as valuable", () => {
-  test("spring: the Panhandle is the cheapest bus and the worst for the next battery",
-    { todo: "solved as one program, Permian is worth $0.000/kW-day to the next battery and the Panhandle $0.001" },
-    () => {
-      const r = spring.run;
-      const mean = (b) => r.lmp[b].reduce((a, c) => a + c, 0) / r.lmp[b].length;
-      const means = Object.values(BUS_INDEX).map(mean);
-      assert.equal(Math.min(...means), mean(P), "cheapest");
-      // "put a battery" at the bus = valued at that bus's own LMP
-      assert.equal(Math.min(...r.marginal), r.marginal[P], "least valuable");
-    });
+  const W = BUS_INDEX.WPERM;
+  const lowestTwo = (vals) => Object.keys(BUS_INDEX)
+    .sort((a, b) => vals[BUS_INDEX[a]] - vals[BUS_INDEX[b]]).slice(0, 2).sort();
+
+  test("spring: the Panhandle and the Permian are the two cheapest buses and the two worst for the next battery", () => {
+    const r = spring.run;
+    const means = Object.values(BUS_INDEX).map((b) => r.lmp[b].reduce((a, c) => a + c, 0) / r.lmp[b].length);
+    assert.deepEqual(lowestTwo(means), ["PANH", "WPERM"], "cheapest");
+    // "put a battery" at the bus = valued at that bus's own LMP
+    assert.deepEqual(lowestTwo(r.marginal), ["PANH", "WPERM"], "least valuable");
+  });
+
+  test("spring: the Permian's grid batteries spend its spread down to exactly their round trip", () => {
+    // buy at the low, sell at the high: (high - $4) x 0.86 = low + $4 leaves no margin
+    const p = spring.run.lmp[W];
+    const lo = Math.min(...p), hi = Math.max(...p);
+    within(hi, (lo + DEFAULTS.degCost) / DEFAULTS.roundTrip + DEFAULTS.degCost, 0.005, "Permian's high price");
+  });
 });
 
 describe("firmness dominates arbitrage", () => {
-  test("winter: the fleet earns around $5.50 per kW per day",
-    { todo: "model gives $8.06/kW-day at the page's 20,000 homes" },
-    () => {
-      within(winter.run.stats.fleetRevPerKWday, 5.5, 0.005);
-    });
+  test("winter: the opening fleet earns about $8.06 per kW per day", () => {
+    within(winter.run.stats.fleetRevPerKWday, 8.06, 0.005);
+  });
 
   test("spring: the fleet earns roughly $0.03 per kW per day", () => {
     within(spring.run.stats.fleetRevPerKWday, 0.03, 0.005);
@@ -105,17 +117,15 @@ describe("firmness dominates arbitrage", () => {
     assert.ok(winter.run.stats.fleetRevPerKWday / spring.run.stats.fleetRevPerKWday >= 100);
   });
 
-  test("winter: unserved energy is 18.3 GWh with no fleet",
-    { todo: "model sheds 13.33 GWh with no fleet" },
-    () => {
-      within(winter.base.stats.shedGWh, 18.3, 0.05);
-    });
+  test("winter: 13.3 GWh of load is shed with no fleet", () => {
+    within(winter.base.stats.shedGWh, 13.3, 0.05);
+  });
 
-  test("winter: the fleet takes unserved energy down to 2.9 GWh",
-    { todo: "prose names no fleet size; the page's 20,000 homes leave 12.96 GWh shed, and none is shed from about 720,000" },
-    () => {
-      within(winter.run.stats.shedGWh, 2.9, 0.05);
-    });
+  test("winter: at the 1M-homes mark none is shed and the fleet earns about $0.10 per kW per day", () => {
+    const r = simulate({ day: "winter", homes: MILLION_MARK });
+    within(r.stats.shedGWh, 0, 0.05, "shed GWh");
+    within(r.stats.fleetRevPerKWday, 0.10, 0.005, "$/kW-day");
+  });
 });
 
 describe("stated parameters", () => {

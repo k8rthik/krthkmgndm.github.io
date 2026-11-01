@@ -43,18 +43,22 @@ export default function Ercot() {
           state wants the power.
         </li>
         <li>
-          <b>Cheap is not the same as valuable.</b> The Panhandle is the worst place on the system to
-          put a battery despite being the cheapest bus on it. A binding export constraint depresses
-          the price <i>level</i> all day; it does not create a <i>time</i> spread, and storage is only
-          ever paid for moving energy through time. Reading a congestion map as a siting map points
-          you exactly the wrong way. Capturing a spatial basis is what transmission and congestion
-          revenue rights are for.
+          <b>Cheap is not the same as valuable.</b> The Panhandle and the Permian are the two cheapest
+          buses on the system and the two worst places to put a battery. A binding export constraint
+          depresses the price <i>level</i> all day; it does not create a <i>time</i> spread, and
+          storage is only ever paid for moving energy through time. What spread the Permian has, the
+          grid batteries already there spend down to exactly their round-trip cost. Reading a
+          congestion map as a siting map points you exactly the wrong way. Capturing a spatial basis
+          is what transmission and congestion revenue rights are for.
         </li>
         <li>
-          <b>Firmness dominates arbitrage by two orders of magnitude.</b> On the winter morning the
-          fleet earns around $5.50 per kW per day against roughly $0.03 on a mild spring day, and
-          takes unserved energy from 18.3 GWh down to 2.9 GWh. Whatever the economics of a home
-          battery are, on the days that matter they are not about the spread.
+          <b>Firmness dominates arbitrage by two orders of magnitude.</b> At the opening 20,000 homes,
+          settled at the Load Zone price, the fleet earns about $8.06 per kW per day on the winter
+          morning against roughly $0.03 on a mild spring day. With no fleet that winter day sheds
+          13.3 GWh of load. At the slider&rsquo;s 1M-homes mark none is shed, and the fleet earns
+          about $0.10 per kW per day, because it has removed the scarcity it was being paid for.
+          Whatever the economics of a home battery are, on the days that matter they are not about
+          the spread.
         </li>
       </ol>
 

@@ -31,6 +31,7 @@ export function homesLabel(h) {
 // The slider is logarithmic: position 0 means no fleet at all, then positions
 // 1..SLIDER_MAX run from 10,000 homes to the cap in SLIDER_MAX - 1 log steps.
 export const SLIDER_MAX = 1000;
+export const MAX_HOMES = 8e6;
 const FLOOR = 10000;
 const STEPS = SLIDER_MAX - 1;
 
