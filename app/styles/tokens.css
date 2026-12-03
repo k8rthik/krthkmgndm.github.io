@@ -47,6 +47,28 @@
   --pev-main: var(--elo-s1);
   --pev-set: var(--elo-s4);
   --pev-coll: var(--elo-s2);
+
+  /* /tm: the seven terrains and the river are game semantics, so they get
+     their own fixed hues; a faction is drawn in its home terrain's colour.
+     Each has the ink that reads on it. Picked so every pair stays apart
+     under protan, deutan and tritan simulation (lightness does the work
+     for brown/red/green); hex keys and building shapes repeat the
+     information. Everything else on the page uses the tokens above. */
+  --tm-yellow: #f2df5c;
+  --tm-brown:  #6b4423;
+  --tm-black:  #222222;
+  --tm-blue:   #2c63d2;
+  --tm-green:  #4fb878;
+  --tm-gray:   #bcbcbc;
+  --tm-red:    #e8553f;
+  --tm-river:  #d3e6f5;
+  --tm-yellow-ink: #000000;
+  --tm-brown-ink:  #ffffff;
+  --tm-black-ink:  #ffffff;
+  --tm-blue-ink:   #ffffff;
+  --tm-green-ink:  #000000;
+  --tm-gray-ink:   #000000;
+  --tm-red-ink:    #000000;
 }
 
 [data-theme="dark"] {
@@ -72,4 +94,13 @@
   --elo-s10: #c0763a;
   --elo-pos: #5588e8;
   --elo-neg: #d15252;
+
+  --tm-yellow: #d9c545;
+  --tm-brown:  #6a4526;
+  --tm-black:  #3d3d3d;
+  --tm-blue:   #3d6fd0;
+  --tm-green:  #46a56c;
+  --tm-gray:   #a8a8a8;
+  --tm-red:    #d9513c;
+  --tm-river:  #12273a;
 }

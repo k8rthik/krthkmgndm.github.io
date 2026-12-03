@@ -1,0 +1,240 @@
+/* /tm — Terra Mystica in the page. A game element takes its colour from a
+   .tm-c-<terrain> class, which sets --tm-c and the ink that reads on it. */
+
+.tm-c-yellow { --tm-c: var(--tm-yellow); --tm-ink: var(--tm-yellow-ink); }
+.tm-c-brown  { --tm-c: var(--tm-brown);  --tm-ink: var(--tm-brown-ink); }
+.tm-c-black  { --tm-c: var(--tm-black);  --tm-ink: var(--tm-black-ink); }
+.tm-c-blue   { --tm-c: var(--tm-blue);   --tm-ink: var(--tm-blue-ink); }
+.tm-c-green  { --tm-c: var(--tm-green);  --tm-ink: var(--tm-green-ink); }
+.tm-c-gray   { --tm-c: var(--tm-gray);   --tm-ink: var(--tm-gray-ink); }
+.tm-c-red    { --tm-c: var(--tm-red);    --tm-ink: var(--tm-red-ink); }
+.tm-c-river  { --tm-c: var(--tm-river);  --tm-ink: var(--muted); }
+
+.tm { margin: 0 0 1.5em; }
+
+.tm-loading,
+.tm-preview,
+.tm-error,
+.tm-status,
+.tm-moves,
+.tm-lines,
+.tm-pool {
+  font-family: var(--mono);
+  font-size: 0.8em;
+}
+
+.tm-loading,
+.tm-preview { color: var(--muted); }
+
+.tm-preview,
+.tm-error { margin: 0 0 0.6em; }
+
+.tm-error { color: var(--elo-neg); }
+
+.tm-controls { align-items: center; }
+.tm .btn-link:disabled { color: var(--dim); cursor: default; text-decoration: none; }
+
+.tm-swatch {
+  display: inline-block;
+  width: 0.7em;
+  height: 0.7em;
+  margin-right: 0.4em;
+  background: var(--tm-c);
+  border: 1px solid var(--rule);
+}
+
+.tm-label { color: var(--muted); }
+
+/* board with the cult tracks beside it */
+.tm-table {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: 0.8em 1.2em;
+  margin: 0 0 0.8em;
+}
+
+.tm-board {
+  flex: 1 1 30em;
+  min-width: 0;
+  height: auto;
+}
+
+.tm-hex__cell { fill: var(--tm-c); stroke: var(--bg); stroke-width: 1; }
+.tm-hex--target .tm-hex__cell { cursor: pointer; }
+.tm-hex__cell:focus { outline: none; }
+.tm-hex__cell:focus-visible { stroke: var(--fg); stroke-width: 2.5; }
+
+.tm-hex__key {
+  font-family: var(--mono);
+  font-size: 7.5px;
+  fill: var(--tm-ink);
+  pointer-events: none;
+}
+
+.tm-ring { fill: none; stroke: var(--tm-ink); pointer-events: none; }
+.tm-ring--target { stroke-width: 2; }
+.tm-ring--recent { stroke-width: 1.2; stroke-dasharray: 2 2.5; }
+.tm-ring--focus  { stroke-width: 3; }
+.tm-ring--picked { stroke-width: 3.5; }
+
+.tm-building {
+  fill: var(--tm-c);
+  stroke: var(--tm-ink);
+  stroke-width: 1.3;
+  stroke-linejoin: round;
+  pointer-events: none;
+}
+
+.tm-bridge { pointer-events: none; }
+.tm-bridge__under { stroke: var(--fg); stroke-width: 6; }
+.tm-bridge__over  { stroke: var(--tm-c); stroke-width: 3; }
+
+.tm-cults {
+  flex: 0 0 auto;
+  border-collapse: collapse;
+  font-family: var(--mono);
+  font-size: 0.75em;
+}
+
+.tm-cults caption { text-align: left; color: var(--muted); padding-bottom: 0.2em; }
+.tm-cults th { font-weight: normal; color: var(--muted); padding: 0 0.4em; }
+.tm-cults thead th { font-weight: bold; }
+
+.tm-cults td {
+  width: 4.6em;
+  height: 1.55em;
+  padding: 0 0.15em;
+  border: 1px solid var(--rule-soft);
+  white-space: nowrap;
+}
+
+.tm-marker {
+  display: inline-block;
+  width: 1em;
+  line-height: 1.15;
+  text-align: center;
+  background: var(--tm-c);
+  color: var(--tm-ink);
+  border: 1px solid var(--rule);
+}
+
+/* tiles: a bordered box of text, nothing more */
+.tm-tile {
+  display: inline-flex;
+  flex-direction: column;
+  padding: 0.1em 0.4em;
+  border: 1px solid var(--rule);
+  font-family: var(--mono);
+  font-size: 0.72rem;
+  line-height: 1.3;
+  vertical-align: top;
+}
+
+.tm-tile--now  { border-color: var(--fg); }
+.tm-tile--past { color: var(--dim); }
+.tm-tile__note { color: var(--muted); }
+
+.tm-tiles {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.3em;
+  margin: 0;
+}
+
+.tm-scoring {
+  display: grid;
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+  gap: 0.3em;
+  list-style: none;
+  margin: 0 0 0.8em;
+  padding: 0;
+}
+
+.tm-scoring .tm-tile { display: flex; height: 100%; overflow-wrap: anywhere; }
+
+.tm-status { margin: 0 0 0.6em; }
+.tm-status__line { margin: 0 0 0.3em; font-size: 1.1em; }
+
+.tm-recent,
+.tm-final {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.tm-final { list-style: decimal inside; }
+.tm-forced { color: var(--dim); }
+
+.tm-moves { margin: 0 0 0.8em; }
+.tm-moves__narrow { margin: 0 0 0.3em; }
+
+.tm-moves__group {
+  display: flex;
+  gap: 0 1em;
+  padding: 0.15em 0;
+  border-top: 1px solid var(--rule-soft);
+}
+
+.tm-moves__group .tm-label { flex: 0 0 8.5em; }
+
+.tm-moves__list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.15em 1.2em;
+  min-width: 0;
+}
+
+.tm-moves__list .btn-link { text-align: left; }
+
+.tm-factions {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0.6em;
+  margin: 0 0 1em;
+}
+
+.tm-faction { border: 1px solid var(--rule); min-width: 0; }
+.tm-faction--move { border-color: var(--fg); }
+
+.tm-faction__bar {
+  display: flex;
+  justify-content: space-between;
+  gap: 0.6em;
+  margin: 0;
+  padding: 0.1em 0.4em;
+  background: var(--tm-c);
+  color: var(--tm-ink);
+  font-family: var(--mono);
+  font-size: 0.85em;
+}
+
+.tm-lines { margin: 0.3em 0.5em; }
+.tm-lines span { display: block; }
+.tm-faction .tm-tiles { margin: 0 0.4em 0.4em; }
+
+.tm-pool { margin: 0 0 1em; }
+
+.tm-pool__row {
+  display: flex;
+  gap: 0 1em;
+  padding: 0.2em 0;
+}
+
+.tm-pool__row .tm-label { flex: 0 0 8.5em; }
+
+.tm-ledger { max-height: 22em; overflow-y: auto; }
+.tm-ledger tr.tm-forced td { color: var(--dim); }
+
+/* narrow screens: the board takes the full width of the screen so the hex
+   keys stay readable, and everything beside it stacks under it */
+@media (max-width: 40em) {
+  .tm-table { display: block; }
+  .tm-board { display: block; width: calc(100% + 2.5rem); margin: 0 -1.25rem 0.6em; }
+  .tm-scoring { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .tm-factions { grid-template-columns: minmax(0, 1fr); }
+  .tm-moves__group,
+  .tm-pool__row { display: block; }
+  .tm-moves__group .tm-label,
+  .tm-pool__row .tm-label { display: block; }
+}

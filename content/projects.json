@@ -24,6 +24,7 @@
     "added": "2026-10-01",
     "description": "Terra Mystica environment for multi-agent RL, strapped to a rules engine to develop AI that beats the top 1% of human players.",
     "links": [
+      { "label": "play", "href": "/tm" },
       { "label": "code", "href": "https://github.com/k8rthik/bgai" }
     ],
     "active": true
