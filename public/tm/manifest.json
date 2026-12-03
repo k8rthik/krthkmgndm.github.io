@@ -1,0 +1,1 @@
+{"protocol":1,"engine":"02450572e662","setups":300,"builtins":[{"id":"greedy","label":"Greedy (one-move lookahead)"},{"id":"random","label":"Random"}],"python":">=3.12"}
