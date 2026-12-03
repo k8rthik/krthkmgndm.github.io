@@ -19,6 +19,8 @@
 *.rar
 *.tar
 *.zip
+# the /tm engine bundle is a generated artefact we do ship
+!public/tm/bgai-engine.zip
 
 # Logs and databases #
 ######################
