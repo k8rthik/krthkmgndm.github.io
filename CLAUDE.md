@@ -37,6 +37,13 @@ styling. That restraint is the design; protect it.
   opponent registry: a new kind of opponent is one entry there and nothing
   else) and `derive.js` are pure and tested; `engine.js` wraps the Pyodide
   worker; the `.jsx` files are dumb renderers of the engine's view.
+- `/voice-flowers` page: `public/voice-flowers/*` is built by the
+  voice-flowers repo's `scripts/publish.ts` — **never hand-edit it**. Its
+  gallery is ours: `app/api/voice-flowers/route.js` over
+  `lib/voiceFlowers.js` (rules, pure and tested) and
+  `lib/voiceFlowersStore.js` (Neon). Needs `VOICE_FLOWERS_DATABASE_URL` and
+  `VOICE_FLOWERS_SALT`; tables come from `scripts/migrate-voice-flowers.mjs`.
+  It stores nine numbers a flower and must never store audio or voiceprints.
 - Dashboard split: `components/elo/asOf.js` + `insights.js` are pure
   derivations (raw-Node loadable, fully tested); components are dumb
   renderers. New logic goes in the derivation layer, not in JSX.
