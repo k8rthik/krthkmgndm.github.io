@@ -30,6 +30,16 @@
     "active": true
   },
   {
+    "name": "voice-flowers",
+    "added": "2026-12-29",
+    "description": "Grows a flower from 20 seconds of your voice, with every petal shaped by how you talk and all of the audio analyzed in your browser.",
+    "links": [
+      { "label": "grow yours", "href": "/voice-flowers" },
+      { "label": "code", "href": "https://github.com/k8rthik/voice-flowers" }
+    ],
+    "active": true
+  },
+  {
     "name": "bgelo",
     "description": "Glicko-1 rating engine for multiplayer board games, auto-tuned by a forecast backtester.",
     "links": [
