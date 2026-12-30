@@ -7,8 +7,8 @@
 <meta name="description" content="Talk for twenty seconds and grow the one flower that belongs to your voice.">
 <title>Voice flowers</title>
 <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='-8 -8 16 16'><g fill='%23ff8fc0' fill-opacity='.65'><ellipse rx='2.4' ry='4' cy='-3.6'/><ellipse rx='2.4' ry='4' cy='-3.6' transform='rotate(72)'/><ellipse rx='2.4' ry='4' cy='-3.6' transform='rotate(144)'/><ellipse rx='2.4' ry='4' cy='-3.6' transform='rotate(216)'/><ellipse rx='2.4' ry='4' cy='-3.6' transform='rotate(288)'/></g></svg>">
-  <script type="module" crossorigin src="/voice-flowers/assets/index-CokSxRDw.js"></script>
-  <link rel="stylesheet" crossorigin href="/voice-flowers/assets/index-iJ85Bs_O.css">
+  <script type="module" crossorigin src="/voice-flowers/assets/index-9FuOxv_m.js"></script>
+  <link rel="stylesheet" crossorigin href="/voice-flowers/assets/index-C6bxCjG8.css">
 </head>
 <body data-scene="loading">
 <canvas id="flower" tabindex="0" role="img" aria-label="A glowing flower of silk threads, shaped by a voice. Arrow keys turn it, Shift and arrows move it, plus and minus zoom, and zero resets the view."></canvas>
@@ -54,7 +54,7 @@
 <footer id="controls" class="scene">
   <button id="play" aria-label="Play"><svg viewBox="0 0 24 24" aria-hidden="true"><path class="on-paused" d="M7 4.5v15l12.5-7.5z"/><path class="on-playing" d="M7 5h3.5v14H7zM13.5 5H17v14h-3.5z"/></svg></button>
   <button id="explain" aria-expanded="false" aria-controls="key">Traits</button>
-  <button id="photo">Save a photo</button>
+  <button id="share" aria-haspopup="dialog">Share</button>
   <button id="add">Add to the gallery</button>
   <button id="again">Record again</button>
   <button id="remove" hidden>Remove from the gallery</button>
@@ -70,6 +70,16 @@
   <div id="rows"></div>
   <p id="gallery-note" role="status"></p>
 </main>
+<dialog id="share-sheet" tabindex="-1" autofocus aria-label="Share this flower">
+  <button id="share-close" aria-label="Close"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
+  <div id="share-frame"><img id="share-photo" alt="A close-up of the flower with its five traits underneath"><p id="share-note" role="status"></p></div>
+  <div id="share-ways">
+    <button id="share-send" aria-label="Send the photo"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 15V3.5M7.5 8L12 3.5 16.5 8M6 12H5v8.5h14V12h-1"/></svg><span>Send</span></button>
+    <button id="share-copy" aria-label="Copy the photo"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 9h11v11H9zM15 9V4H4v11h5"/></svg><span>Copy</span></button>
+    <button id="share-link"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M10 14a4 4 0 0 0 5.700 0l3.300-3.300a4 4 0 0 0-5.700-5.700L12 6.300M14 10a4 4 0 0 0-5.700 0L5 13.300A4 4 0 0 0 10.700 19L12 17.700"/></svg><span>Copy link</span></button>
+    <button id="share-save" aria-label="Save the photo"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v11.500M7.500 11L12 15.500 16.500 11M5 20h14"/></svg><span>Save</span></button>
+  </div>
+</dialog>
 <p id="trouble" class="scene" role="alert"></p>
 </body>
 </html>
