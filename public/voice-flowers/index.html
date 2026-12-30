@@ -7,8 +7,8 @@
 <meta name="description" content="Talk for twenty seconds and grow the one flower that belongs to your voice.">
 <title>Voice flowers</title>
 <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='-8 -8 16 16'><g fill='%23ff8fc0' fill-opacity='.65'><ellipse rx='2.4' ry='4' cy='-3.6'/><ellipse rx='2.4' ry='4' cy='-3.6' transform='rotate(72)'/><ellipse rx='2.4' ry='4' cy='-3.6' transform='rotate(144)'/><ellipse rx='2.4' ry='4' cy='-3.6' transform='rotate(216)'/><ellipse rx='2.4' ry='4' cy='-3.6' transform='rotate(288)'/></g></svg>">
-  <script type="module" crossorigin src="/voice-flowers/assets/index-9FuOxv_m.js"></script>
-  <link rel="stylesheet" crossorigin href="/voice-flowers/assets/index-C6bxCjG8.css">
+  <script type="module" crossorigin src="/voice-flowers/assets/index-BFeizcjn.js"></script>
+  <link rel="stylesheet" crossorigin href="/voice-flowers/assets/index-BYfWPsgq.css">
 </head>
 <body data-scene="loading">
 <canvas id="flower" tabindex="0" role="img" aria-label="A glowing flower of silk threads, shaped by a voice. Arrow keys turn it, Shift and arrows move it, plus and minus zoom, and zero resets the view."></canvas>
@@ -70,7 +70,15 @@
   <div id="rows"></div>
   <p id="gallery-note" role="status"></p>
 </main>
-<dialog id="share-sheet" tabindex="-1" autofocus aria-label="Share this flower">
+<dialog id="swap-sheet" class="sheet" aria-labelledby="swap-title" tabindex="-1" autofocus>
+  <h2 id="swap-title">Which one stays in the gallery?</h2>
+  <div id="swap-pair">
+    <figure><div><canvas role="img" aria-label="The flower you have in the gallery now"></canvas></div><figcaption>In the gallery</figcaption></figure>
+    <figure><div><canvas role="img" aria-label="Your new flower"></canvas></div><figcaption>New</figcaption></figure>
+  </div>
+  <div id="swap-ways"><button id="swap-no">Keep the old one</button><button id="swap-yes">Use the new one</button></div>
+</dialog>
+<dialog id="share-sheet" class="sheet" tabindex="-1" autofocus aria-label="Share this flower">
   <button id="share-close" aria-label="Close"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
   <div id="share-frame"><img id="share-photo" alt="A close-up of the flower with its five traits underneath"><p id="share-note" role="status"></p></div>
   <div id="share-ways">
